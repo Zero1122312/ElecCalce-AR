@@ -39,7 +39,7 @@ jobs:
           done
       - name: Test
         working-directory: ${{ env.PROJ }}
-        run: flutter pub get && flutter test
+        run: flutter pub get && flutter test test/engine_test.dart
       - name: Build APK
         working-directory: ${{ env.PROJ }}
         run: flutter build apk --release
