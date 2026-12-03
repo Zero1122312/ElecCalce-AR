@@ -1,0 +1,79 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip project
+        run: |
+          mkdir -p app
+          for z in $(ls *.zip); do unzip -o -q "$z" -d app; done
+          P=$(dirname "$(find app -name pubspec.yaml -path '*eleccalc*' | head -n 1)")
+          echo "PROJ=$P" >> $GITHUB_ENV
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Bump ads and fix AppState
+        working-directory: ${{ env.PROJ }}
+        run: |
+          sed -i 's#google_mobile_ads: .*#google_mobile_ads: ^9.0.0#' pubspec.yaml
+          F=$(find lib -name ads_service.dart | head -n 1)
+          sed -i "s#import 'package:google_mobile_ads/google_mobile_ads.dart';#import 'package:google_mobile_ads/google_mobile_ads.dart' hide AppState;#" "$F"
+      - name: Android setup
+        working-directory: ${{ env.PROJ }}
+        run: |
+          if [ -f tools/setup_android.sh ]; then bash tools/setup_android.sh; fi
+      - name: Disable minify
+        working-directory: ${{ env.PROJ }}
+        run: |
+          for f in android/app/build.gradle android/app/build.gradle.kts; do
+            [ -f "$f" ] || continue
+            case "$f" in
+              *.kts) sed -i '0,/release {/s//release {\n            isMinifyEnabled = false\n            isShrinkResources = false/' "$f" ;;
+              *) sed -i '0,/release {/s//release {\n            minifyEnabled false\n            shrinkResources false/' "$f" ;;
+            esac
+            grep -n -B2 -A6 "release {" "$f"
+          done
+      - name: Test
+        working-directory: ${{ env.PROJ }}
+        run: flutter pub get && flutter test
+      - name: Build APK
+        working-directory: ${{ env.PROJ }}
+        run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eleccalc-apk
+          path: ${{ env.PROJ }}/build/app/outputs/flutter-apk/app-release.apk
+  emulate:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: eleccalc-apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          script: |
+            adb install app-release.apk
+            adb logcat -c
+            adb shell monkey -p com.mohamedismail.eleccalc -c android.intent.category.LAUNCHER 1
+            sleep 20
+            adb logcat -d -s AndroidRuntime:E flutter:V DEBUG:F libc:F > crash.txt
+            adb logcat -d > full.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: crash-log
+          path: |
+            crash.txt
+            full.txt
