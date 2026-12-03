@@ -22,7 +22,7 @@ jobs:
           sed -i 's#google_mobile_ads: .*#google_mobile_ads: ^9.0.0#' pubspec.yaml
           F=$(find lib -name ads_service.dart | head -n 1)
           sed -i "s#import 'package:google_mobile_ads/google_mobile_ads.dart';#import 'package:google_mobile_ads/google_mobile_ads.dart' hide AppState;#" "$F"
-      - name: Fix account screen string
+      - name: Fix generated code
         working-directory: ${{ env.PROJ }}
         run: |
           python3 - <<'PY'
@@ -31,6 +31,9 @@ jobs:
           t=t.replace('Firestore.\n\nAccount','Firestore.\\n\\nAccount')
           open(p,'w',encoding='utf-8').write(t)
           PY
+          for f in lib/ui/catalog_screen.dart lib/ui/classic_control_screen.dart; do
+            grep -q "app/theme.dart" "$f" || sed -i "1i import '../app/theme.dart';" "$f"
+          done
       - name: Android setup
         working-directory: ${{ env.PROJ }}
         run: |
